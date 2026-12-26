@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "MyQPT",
+    "slug": "myqpt",
+    "scheme": "myqpt",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/app-icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#101114",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "ar",
+        "CFBundleDisplayName": "MyQPT"
+      }
+    },
+    "android": {
+      "package": "com.amzil.quranprogresstracker",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#101114",
+        "foregroundImage": "./assets/adaptive-icon-foreground.png",
+        "backgroundImage": "./assets/adaptive-icon-background.png",
+        "monochromeImage": "./assets/adaptive-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-font",
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#101114",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180
+        }
+      ]
+    ],
+    "extra": {
+      "fullName": "My Quran Progress Tracker",
+      "supportsRTL": true,
+      "forcesRTL": true
+    }
+  }
+}

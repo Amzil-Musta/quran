@@ -1,0 +1,898 @@
+# Build a Personal Quran Progress Tracker Mobile App
+
+You are a senior React Native engineer, software architect, and UI/UX designer.
+
+I want you to build a lightweight, elegant, personal Quran memorization and reading progress tracker.
+
+This is a personal productivity application. It is NOT a digital Quran reader.
+
+The user reads and memorizes using a physical paper Mushaf. Your application must only help track, organize, and visualize their progress.
+
+The application must be simple, fast, intuitive, offline-first, and maintainable.
+
+Do not over-engineer it. Do not introduce unnecessary features.
+
+---
+
+# 1. Technology Stack
+
+Use the following technologies:
+
+- React Native
+- Expo (latest stable SDK)
+- TypeScript
+- Expo Router
+- expo-sqlite for local persistent storage
+- Expo FileSystem for JSON backups
+- Expo DocumentPicker for importing backups
+- Expo Sharing for exporting backups
+- Lucide React Native for icons
+- React Native Reanimated only when necessary
+
+Technical requirements:
+
+- Android-first development.
+- Keep iOS compatibility.
+- Fully functional without internet.
+- No backend.
+- No authentication.
+- No user accounts.
+- No cloud synchronization.
+- No advertisements.
+- No analytics.
+- No external API dependencies.
+
+SQLite must be the single source of truth for all tracking data.
+
+Persist all important data locally.
+
+---
+
+# 2. Product Philosophy
+
+The application has only three main responsibilities:
+
+1. Track Quran memorization (Hifd).
+2. Track Quran revision (Moraja3a).
+3. Track daily Quran reading (Wird).
+
+Do NOT implement:
+
+- Digital Quran pages.
+- Quran text or Arabic verses.
+- Audio recitation.
+- Tafsir.
+- Surah browsing.
+- PDF Quran viewer.
+- Online Quran APIs.
+- Quran downloads.
+
+The application should never attempt to replace the physical Mushaf.
+
+The goal is to make it extremely easy to record daily progress in a few taps.
+
+---
+
+# 3. Design System and User Experience
+
+Create a premium-looking, minimal dark-mode mobile application.
+
+Design direction:
+
+- Background: #101114
+- Card background: #191B20
+- Secondary background: #22252B
+- Primary accent: #A3C98A
+- Primary text: #F5F5F5
+- Secondary text: #A1A1AA
+- Subtle borders.
+- Rounded corners.
+- Minimal icons.
+- Comfortable spacing.
+- Subtle animations.
+- Consistent typography.
+
+Avoid:
+- Excessive gradients.
+- Bright colors.
+- Complex dashboards.
+- Unnecessary charts.
+- Large amounts of text.
+- Cluttered screens.
+
+## Language and RTL
+
+The entire interface must be in Arabic.
+
+Requirements:
+
+- Full RTL layout.
+- Arabic labels.
+- Correct text alignment.
+- Arabic-friendly typography.
+- Proper RTL navigation.
+- Dates displayed in a clear Arabic-friendly format.
+
+Use a consistent date system internally (ISO 8601 / Gregorian dates) and display dates in a user-friendly format.
+
+The interface should feel calm, clean, and focused.
+
+---
+
+# 4. Application Navigation
+
+Create four main navigation destinations:
+
+1. الرئيسية (Home)
+2. الحفظ (Hifd)
+3. المراجعة (Moraja3a)
+4. الورد (Wird)
+
+Settings should be accessible through a small settings icon on the Home screen.
+
+Each module must have its own independent progress records and calendar.
+
+---
+
+# 5. Quran Structure and Page Mapping
+
+The physical Mushaf used by the user has the following structure:
+
+- 60 Hizbs.
+- 8 Thumn per Hizb.
+- Every Thumn occupies exactly one complete page.
+- Each page contains exactly one Thumn.
+- The first Thumn starts on page 3.
+- The second Thumn starts on page 4.
+- The third Thumn starts on page 5.
+- Continue sequentially.
+
+There are 480 Thumns in total.
+
+Use this formula:
+
+pageNumber = 3 + ((hizbNumber - 1) * 8) + (thumnNumber - 1)
+
+Where:
+
+- hizbNumber ranges from 1 to 60.
+- thumnNumber ranges from 1 to 8.
+
+Examples:
+
+Hizb 1:
+- Thumn 1 = Page 3
+- Thumn 2 = Page 4
+- Thumn 3 = Page 5
+- Thumn 8 = Page 10
+
+Hizb 2:
+- Thumn 1 = Page 11
+
+The final Thumn is on page 482.
+
+The application should calculate page numbers automatically.
+
+Do not require the user to enter page numbers manually.
+
+This structure is specific to the user's physical Mushaf.
+
+---
+
+# 6. Module One: Hifd (Memorization)
+
+This is the most important module.
+
+## 6.1 Memorization System
+
+The user's memorization routine:
+
+- Each Hizb contains 8 Thumn.
+- Each Thumn is divided into 3 daily memorization portions.
+- The user memorizes one portion per day.
+- Completing one Thumn requires 3 memorization sessions.
+- The weekly target is 2 Thumn.
+- Six memorization sessions per week.
+- Sunday is reserved for comprehensive weekly revision.
+
+Represent the memorization structure as:
+
+Hizb → Thumn (1-8) → Portion (1-3)
+
+## 6.2 Daily Memorization Tracking
+
+Create a screen that displays:
+
+- Current Hizb.
+- Current Thumn.
+- Current portion (1/3, 2/3, 3/3).
+- Physical Mushaf page.
+- Progress within the current Thumn.
+- Weekly memorization progress.
+
+Example:
+
+Current position:
+
+Hizb 7
+Thumn 1
+Portion 3/3
+Page 51
+
+The application should allow:
+
+- Marking a portion as completed.
+- Undoing a completion.
+- Viewing the previous memorization sessions.
+- Editing past records.
+- Viewing the next memorization task.
+- Seeing the completed Thumns.
+- Seeing overall memorization progress.
+
+Do not automatically mark all three portions complete when the user completes only one.
+
+Each portion must be independently tracked.
+
+## 6.3 Weekly Memorization Schedule
+
+The weekly target is 2 Thumn.
+
+Each Thumn is memorized across 3 days:
+
+- Day 1: Portion 1.
+- Day 2: Portion 2.
+- Day 3: Portion 3.
+
+Then repeat for the second Thumn.
+
+Sunday is reserved for comprehensive revision.
+
+Keep the schedule configurable in settings.
+
+## 6.4 Memorization Calendar
+
+Create a clean monthly calendar dedicated to memorization.
+
+Each date should visually indicate:
+
+- Green: All scheduled memorization completed.
+- Orange: Partially completed.
+- Gray: No memorization recorded.
+
+When clicking a date, display:
+
+- Hizb number.
+- Thumn number.
+- Portion number.
+- Mushaf page number.
+- Completion status.
+
+Allow editing and correcting previous records.
+
+## 6.5 Initial Memorization State
+
+Initialize the application with a configurable setup based on the following user information:
+
+- Hizbs 1 through 6 are memorized.
+- The user is currently memorizing Hizb 7.
+- Current Thumn: 1.
+- Portion 1: completed.
+- Portion 2: completed.
+- Portion 3: not completed.
+
+Current progress must be editable at any time.
+
+Do not silently assume any other completed portions.
+
+---
+
+# 7. Module Two: Moraja3a (Revision)
+
+The revision system is independent from memorization.
+
+## 7.1 Daily Revision Rules
+
+The user revises 2 Hizbs per day.
+
+Revision always starts from Hizb 1.
+
+The system must assign only Hizbs that the user has already fully memorized.
+
+Never assign an unmemorized Hizb.
+
+The revision sequence should continuously rotate through the memorized Hizbs.
+
+Example when the user has 6 fully memorized Hizbs:
+
+Monday:
+- Hizb 1
+- Hizb 2
+
+Tuesday:
+- Hizb 3
+- Hizb 4
+
+Wednesday:
+- Hizb 5
+- Hizb 6
+
+Thursday:
+- Hizb 1
+- Hizb 2
+
+Friday:
+- Hizb 3
+- Hizb 4
+
+Saturday:
+- Hizb 5
+- Hizb 6
+
+Sunday:
+- Comprehensive revision.
+
+When a new Hizb becomes fully memorized, include it automatically in the revision rotation.
+
+The rotation must remain sequential and must never include unmemorized Hizbs.
+
+If there are fewer than two fully memorized Hizbs, assign only the available Hizbs.
+
+## 7.2 Weekly Comprehensive Revision
+
+Every Sunday, the user has a comprehensive revision session.
+
+This session is separate from the regular daily revision.
+
+Create a simple completion button:
+
+"إتمام المراجعة الشاملة"
+
+Allow the user to mark it completed or undo completion.
+
+Store the date and completion status.
+
+## 7.3 Revision Screen
+
+Display:
+
+- Today's assigned Hizbs.
+- Completion status for each Hizb.
+- A button to mark each Hizb as revised.
+- A daily completion indicator.
+- Next revision assignment.
+- Current revision cycle progress.
+
+Each Hizb must be independently markable.
+
+## 7.4 Revision Calendar
+
+Create a dedicated monthly calendar.
+
+Indicators:
+
+- Green: Both assigned Hizbs completed.
+- Orange: Only one completed.
+- Gray: No revision recorded.
+- Special visual indicator for completed Sunday comprehensive revision.
+
+Allow the user to open any date and edit its revision records.
+
+Important: Save the assigned Hizbs for each date in the database. Do not recalculate historical assignments when memorization progress changes.
+
+---
+
+# 8. Module Three: Wird (Daily Reading)
+
+The Wird module is completely independent from memorization and revision.
+
+## 8.1 Daily Reading Rules
+
+The user's daily reading target is:
+
+2 Hizbs per day.
+
+The reading schedule restarts at the beginning of every calendar month.
+
+Every new month starts from Hizb 1.
+
+Assignment logic:
+
+Day 1:
+- Hizb 1
+- Hizb 2
+
+Day 2:
+- Hizb 3
+- Hizb 4
+
+Day 3:
+- Hizb 5
+- Hizb 6
+
+Continue sequentially.
+
+Day 30:
+- Hizb 59
+- Hizb 60
+
+If the month contains a 31st day, restart from Hizb 1 and Hizb 2.
+
+Formula:
+
+firstHizb = (((dayOfMonth - 1) * 2) % 60) + 1
+
+secondHizb = (firstHizb % 60) + 1
+
+Each month must have an independent reading schedule.
+
+## 8.2 Daily Wird Tracking
+
+Display:
+
+- Today's assigned Hizbs.
+- Reading progress.
+- Individual completion status.
+
+Allow the user to:
+
+- Mark Hizb 1 as read.
+- Mark Hizb 2 as read.
+- Undo completion.
+- Edit previous days.
+
+Each Hizb must be tracked independently.
+
+For example:
+
+Hizb 1: Completed.
+Hizb 2: Not completed.
+
+The daily Wird should display partial completion.
+
+## 8.3 Monthly Wird Calendar
+
+Create a separate monthly calendar.
+
+Indicators:
+
+- Green: Both Hizbs completed.
+- Orange: One Hizb completed.
+- Gray: Nothing completed.
+
+When clicking a date, display:
+
+- Assigned Hizbs.
+- Completion status of each Hizb.
+- Daily progress.
+
+At the beginning of every new month, automatically generate the new schedule starting from Hizb 1.
+
+Never modify historical months.
+
+---
+
+# 9. Home Dashboard
+
+The Home screen should be simple and useful.
+
+Display:
+
+## Current Memorization Position
+
+- Current Hizb.
+- Current Thumn.
+- Current Portion.
+- Physical Mushaf page.
+- Progress indicator.
+
+## Today's Activities
+
+Three compact cards:
+
+1. Hifd:
+   - Today's memorization task.
+   - Completion status.
+
+2. Moraja3a:
+   - Today's assigned Hizbs.
+   - Completion status.
+
+3. Wird:
+   - Today's assigned Hizbs.
+   - Completion status.
+
+## Weekly Overview
+
+Show:
+
+- Number of completed memorization portions.
+- Weekly memorization target.
+- Number of completed revision sessions.
+- Comprehensive Sunday revision status.
+
+Do not overcrowd the dashboard.
+
+Use compact cards and clear visual hierarchy.
+
+---
+
+# 10. SQLite Database Architecture
+
+Use expo-sqlite.
+
+Create a clean relational schema.
+
+Suggested tables:
+
+## settings
+
+- id
+- current_hizb
+- current_thumn
+- current_portion
+- language
+- theme
+- created_at
+- updated_at
+
+## memorization_records
+
+- id
+- date
+- hizb_number
+- thumn_number
+- portion_number
+- completed
+- created_at
+- updated_at
+
+Add a unique constraint to prevent duplicate records for the same date and memorization portion.
+
+## revision_sessions
+
+- id
+- date
+- session_type
+- completed
+- created_at
+- updated_at
+
+session_type can be:
+- daily
+- comprehensive
+
+## revision_hizbs
+
+- id
+- revision_session_id
+- hizb_number
+- completed
+
+Store the assigned Hizbs for each revision session.
+
+## wird_sessions
+
+- id
+- date
+- month_key
+- created_at
+- updated_at
+
+## wird_hizbs
+
+- id
+- wird_session_id
+- hizb_number
+- completed
+
+Use proper foreign keys and indexes.
+
+Use database transactions for operations involving multiple records.
+
+Implement database migrations.
+
+Use ISO date strings for date storage.
+
+Ensure historical records are never silently overwritten.
+
+You may improve this schema if needed, but keep it simple.
+
+---
+
+# 11. Business Logic Architecture
+
+Keep business logic separate from UI components.
+
+Suggested project structure:
+
+src/
+  app/
+  components/
+  features/
+    hifd/
+      components/
+      screens/
+      services/
+      types/
+    moraja3a/
+      components/
+      screens/
+      services/
+      types/
+    wird/
+      components/
+      screens/
+      services/
+      types/
+  database/
+    migrations/
+    repositories/
+    schema/
+  hooks/
+  services/
+  utils/
+  constants/
+  types/
+
+Important business logic functions:
+
+- calculateMushafPage(hizb, thumn)
+- getCurrentMemorizationPosition()
+- getNextMemorizationTask()
+- calculateWeeklyMemorizationProgress()
+- getDailyRevisionAssignment(date)
+- getNextRevisionAssignment()
+- getMonthlyWirdAssignment(date)
+- getDailyProgress(date)
+- exportDatabaseToJson()
+- importDatabaseFromJson()
+
+Use TypeScript types and well-defined function contracts.
+
+Avoid putting business logic directly inside React components.
+
+---
+
+# 12. Backup and Restore
+
+Implement local JSON backup.
+
+## Export
+
+Allow the user to export:
+
+- All settings.
+- All memorization records.
+- All revision records.
+- All Wird records.
+- Database version.
+- Backup creation timestamp.
+
+Use a versioned JSON format.
+
+Example:
+
+{
+  "app": "QuranProgressTracker",
+  "backupVersion": 1,
+  "createdAt": "2026-12-26T12:00:00.000Z",
+  "settings": {},
+  "memorizationRecords": [],
+  "revisionSessions": [],
+  "revisionHizbs": [],
+  "wirdSessions": [],
+  "wirdHizbs": []
+}
+
+## Import
+
+Allow importing a previously exported backup.
+
+Requirements:
+
+- Validate JSON structure.
+- Validate backup version.
+- Show a confirmation dialog.
+- Prevent malformed data from being imported.
+- Use a database transaction.
+- Preserve data consistency.
+- Never partially import a backup.
+
+The user must be able to restore their data after reinstalling the application.
+
+---
+
+# 13. Settings Screen
+
+Keep settings minimal.
+
+Include:
+
+- Current memorization position.
+- Weekly memorization schedule.
+- Revision schedule.
+- Daily Wird target.
+- Dark theme preference.
+- Export backup.
+- Import backup.
+- Reset application data with confirmation.
+
+Do not introduce unnecessary settings.
+
+---
+
+# 14. UX Requirements
+
+The application must minimize the number of taps required to record progress.
+
+Examples:
+
+- Completing a memorization portion should take one tap.
+- Completing a revision Hizb should take one tap.
+- Completing a Wird Hizb should take one tap.
+
+Use clear visual feedback.
+
+Provide confirmation only for destructive operations.
+
+Allow undoing accidental completion.
+
+Display empty states when no records exist.
+
+Make the calendar easy to navigate between months.
+
+The application must handle app restarts without losing data.
+
+---
+
+# 15. Testing Requirements
+
+Before declaring the application complete, test the following:
+
+## Quran page mapping
+
+- Hizb 1, Thumn 1 = Page 3.
+- Hizb 1, Thumn 8 = Page 10.
+- Hizb 2, Thumn 1 = Page 11.
+- Hizb 60, Thumn 8 = Page 482.
+
+## Memorization
+
+- One Thumn contains exactly 3 portions.
+- Completing one portion must not complete the entire Thumn.
+- Completing 3 portions completes one Thumn.
+- Weekly target counts 6 daily portions for 2 Thumns.
+- Sunday comprehensive revision is tracked separately.
+
+## Revision
+
+- Never assign an unmemorized Hizb.
+- Assign two Hizbs per day when available.
+- Rotate sequentially.
+- Restart the rotation correctly.
+- Sunday is reserved for comprehensive revision.
+- Historical assignments remain unchanged.
+
+## Wird
+
+- Every new month starts from Hizb 1.
+- Day 1 assigns Hizbs 1 and 2.
+- Day 2 assigns Hizbs 3 and 4.
+- Day 30 assigns Hizbs 59 and 60.
+- Day 31 restarts at Hizbs 1 and 2.
+- Individual Hizb completion works correctly.
+
+## Database
+
+- Data persists after app restart.
+- Duplicate records are prevented.
+- Database migrations work.
+- JSON export works.
+- JSON import works.
+- Invalid backups are rejected.
+- Import rollback works if an error occurs.
+
+## Dates
+
+- Use the device's local timezone for daily activity.
+- Avoid UTC date shifts.
+- Test month boundaries.
+- Test year boundaries.
+- Test leap years.
+
+---
+
+# 16. Development Workflow
+
+Build this application in controlled phases.
+
+Do not attempt to generate the entire project in one uncontrolled response.
+
+## Phase 1: Architecture
+
+- Explain the architecture.
+- Define the database schema.
+- Define TypeScript models.
+- Define business logic.
+- Explain the revision rotation algorithm.
+- Explain memorization progress calculation.
+- Explain monthly Wird calculation.
+- Identify potential edge cases.
+
+Do not write the full application yet.
+
+## Phase 2: Project Setup
+
+- Initialize Expo.
+- Configure TypeScript.
+- Install necessary dependencies.
+- Configure Expo Router.
+- Configure RTL and Arabic typography.
+- Configure the dark design system.
+
+## Phase 3: Database
+
+- Implement SQLite.
+- Implement schema and migrations.
+- Implement repositories.
+- Implement data persistence.
+- Test database operations.
+
+## Phase 4: Core Features
+
+Implement:
+- Hifd.
+- Moraja3a.
+- Wird.
+- Progress calculations.
+- Scheduling logic.
+
+## Phase 5: User Interface
+
+Implement:
+- Home dashboard.
+- Hifd screen.
+- Moraja3a screen.
+- Wird screen.
+- Independent calendars.
+- Settings.
+
+## Phase 6: Backup
+
+Implement JSON export and import.
+
+## Phase 7: Testing and Polish
+
+- Test all business rules.
+- Fix bugs.
+- Test persistence.
+- Test RTL.
+- Optimize performance.
+- Verify Android functionality.
+
+---
+
+# 17. Final Instructions
+
+Important rules:
+
+1. Keep the application lightweight.
+2. Do not add features that were not requested.
+3. Do not build a Quran reader.
+4. Do not use a backend.
+5. Do not require internet.
+6. Do not overcomplicate the architecture.
+7. Use SQLite for persistent data.
+8. Keep all three tracking modules independent.
+9. Preserve historical progress.
+10. Make all progress editable.
+11. Write clean, maintainable TypeScript.
+12. Build a polished and consistent Arabic RTL interface.
+
+If any requirement is ambiguous, ask before making assumptions.
+
+Start with Phase 1 only.
+
+First provide the architecture, database schema, and business logic design. Wait for my approval before moving to Phase 2.
+
+The final result must be a working, installable mobile application, not just a UI prototype.

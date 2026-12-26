@@ -127,3 +127,61 @@ export function computeRevisionCycleProgress(
     nextHizbNumber,
   };
 }
+
+export interface ManualRevisionValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+/**
+ * Validates manually selected daily revision Hizbs for a specific date.
+ * - Rejects duplicates.
+ * - Rejects any Hizb not in the fully memorized pool.
+ * - If pool size === 1, allows selecting just that 1 Hizb.
+ * - If pool size >= 2, requires selecting 2 distinct Hizbs (or up to maxPerDay if customized).
+ */
+export function validateManualRevisionHizbs(
+  selectedHizbs: number[],
+  memorizedPool: number[],
+  requiredCount: number = 2,
+): ManualRevisionValidationResult {
+  const poolSet = new Set(memorizedPool);
+  if (poolSet.size === 0) {
+    return { valid: false, error: 'لا توجد أحزاب محفوظة بالكامل للاختيار منها.' };
+  }
+
+  const expectedCount = Math.min(Math.max(1, requiredCount), poolSet.size);
+  if (selectedHizbs.length === 0) {
+    return { valid: false, error: 'يرجى اختيار حزب واحد على الأقل.' };
+  }
+
+  const seen = new Set<number>();
+  for (const h of selectedHizbs) {
+    if (!Number.isInteger(h) || h < 1 || h > 60) {
+      return { valid: false, error: `رقم الحزب غير صالح: ${h}.` };
+    }
+    if (seen.has(h)) {
+      return { valid: false, error: 'لا يمكن اختيار نفس الحزب مرتين في نفس اليوم.' };
+    }
+    if (!poolSet.has(h)) {
+      return { valid: false, error: `الحزب ${h} غير محفوظ بالكامل بعد.` };
+    }
+    seen.add(h);
+  }
+
+  if (poolSet.size === 1 && selectedHizbs.length !== 1) {
+    return { valid: false, error: 'يمكنك اختيار الحزب المحفوظ الوحيد فقط.' };
+  }
+
+  if (selectedHizbs.length !== expectedCount) {
+    return {
+      valid: false,
+      error:
+        expectedCount === 2
+          ? 'يرجى اختيار حزبين مختلفين من الأحزاب المحفوظة بالكامل.'
+          : `يرجى اختيار ${expectedCount} أحزاب مختلفة من الأحزاب المحفوظة بالكامل.`,
+    };
+  }
+
+  return { valid: true };
+}

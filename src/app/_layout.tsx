@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, I18nManager, StyleSheet, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, I18nManager, StyleSheet, View } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -13,14 +14,20 @@ import { AppText } from '../components/AppText';
 import { colors } from '../constants/theme';
 import { getDatabase } from '../database/client';
 import { AppProvider, useAppContext } from '../hooks/AppContext';
+import {
+  configureNotificationHandler,
+  syncDailyReminderSchedule,
+} from '../services/notificationService';
 
 // Enforce full Arabic RTL across the entire application
 I18nManager.allowRTL(true);
 I18nManager.forceRTL(true);
 
+configureNotificationHandler();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNavigator() {
+  const router = useRouter();
   const { theme, palette, loadThemeFromDb } = useAppContext();
   const [dbReady, setDbReady] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
@@ -38,7 +45,10 @@ function RootNavigator() {
       try {
         await getDatabase();
         await loadThemeFromDb();
-        if (mounted) setDbReady(true);
+        if (mounted) {
+          setDbReady(true);
+          syncDailyReminderSchedule().catch(() => {});
+        }
       } catch (err) {
         if (mounted) {
           setDbError(err instanceof Error ? err.message : 'Database init failed');
@@ -49,6 +59,42 @@ function RootNavigator() {
       mounted = false;
     };
   }, [loadThemeFromDb]);
+
+  // Re-sync recurring daily reminder when returning to foreground (handles app updates/timezone changes)
+  useEffect(() => {
+    if (!dbReady) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        syncDailyReminderSchedule().catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [dbReady]);
+
+  // Navigate to relevant screen when user taps a local reminder notification
+  useEffect(() => {
+    if (!dbReady) return;
+    const navigateFromResponse = (response: Notifications.NotificationResponse | null) => {
+      const target = response?.notification.request.content.data?.screen;
+      if (
+        target === '/(tabs)' ||
+        target === '/(tabs)/hifd' ||
+        target === '/(tabs)/moraja3a' ||
+        target === '/(tabs)/wird'
+      ) {
+        router.push(target);
+      }
+    };
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((res) => {
+        if (res) navigateFromResponse(res);
+      })
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener(navigateFromResponse);
+    return () => sub.remove();
+  }, [dbReady, router]);
 
   useEffect(() => {
     if ((fontsLoaded || fontError) && (dbReady || dbError)) {

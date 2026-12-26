@@ -136,8 +136,9 @@ export async function importDatabaseFromJson(rawJsonOrPayload: string | BackupPa
         id, baseline_memorized_hizbs, current_hizb, current_thumn, current_portion,
         weekly_thumn_target, portions_per_thumn, daily_portions_target,
         comprehensive_revision_day, revision_hizbs_per_day, wird_hizbs_per_day,
+        notifications_enabled, first_reminder_time, second_reminder_time,
         language, theme, created_at, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         s.baseline_memorized_hizbs,
         s.current_hizb,
@@ -149,6 +150,9 @@ export async function importDatabaseFromJson(rawJsonOrPayload: string | BackupPa
         s.comprehensive_revision_day,
         s.revision_hizbs_per_day,
         s.wird_hizbs_per_day,
+        s.notifications_enabled ?? 1,
+        s.first_reminder_time ?? '22:00',
+        s.second_reminder_time ?? '23:00',
         s.language,
         s.theme,
         s.created_at,

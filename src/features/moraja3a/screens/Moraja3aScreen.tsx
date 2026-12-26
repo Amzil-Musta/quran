@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -8,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Check, RotateCcw, Sparkles } from 'lucide-react-native';
+import { Check, Pencil, RotateCcw, Sparkles } from 'lucide-react-native';
 import { AppText } from '../../../components/AppText';
 import { Card } from '../../../components/Card';
 import { ConfirmModal } from '../../../components/ConfirmModal';
@@ -27,18 +28,28 @@ import {
   getMonthKey,
   shiftMonthKey,
 } from '../../../utils/date';
+import { validateManualRevisionHizbs } from '../services/logic';
 import {
   getDailyRevisionAssignment,
+  getEligibleRevisionPool,
   getRevisionCycleProgress,
   getRevisionMonthAssignments,
   toggleComprehensiveRevision,
   toggleRevisionHizb,
+  updateManualRevisionAssignment,
 } from '../services/moraja3aService';
 import type { RevisionAssignment, RevisionCycleProgress } from '../types';
 
 type PendingRevisionConfirm =
   | { kind: 'hizb'; id: number; hizbNumber: number }
   | { kind: 'comprehensive'; date: IsoDate };
+
+interface EditModalState {
+  date: IsoDate;
+  pool: number[];
+  requiredCount: number;
+  selected: number[];
+}
 
 export function Moraja3aScreen() {
   const today = useTodayKey();
@@ -54,12 +65,12 @@ export function Moraja3aScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingRevisionConfirm | null>(null);
+  const [editModal, setEditModal] = useState<EditModalState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      // Ensure today's session is persisted once before parallel read-only queries
       const td = await getDailyRevisionAssignment(today, { persistIfMissing: true });
       const [cyc, mMap, sel] = await Promise.all([
         getRevisionCycleProgress(),
@@ -140,6 +151,78 @@ export function Moraja3aScreen() {
     }
   };
 
+  const openEditAssignment = async (target: RevisionAssignment) => {
+    try {
+      const { pool, hizbsPerDay } = await getEligibleRevisionPool();
+      if (pool.length === 0) {
+        Alert.alert('تنبيه', 'لا توجد أحزاب محفوظة بالكامل لتعديل المراجعة.');
+        return;
+      }
+      const requiredCount = Math.min(hizbsPerDay, pool.length);
+      const initialSelected = target.hizbs
+        .map((h) => h.hizbNumber)
+        .filter((h) => pool.includes(h))
+        .slice(0, requiredCount);
+      setEditModal({
+        date: target.date,
+        pool,
+        requiredCount,
+        selected: initialSelected,
+      });
+    } catch {
+      Alert.alert('خطأ', 'تعذّر تحميل قائمة الأحزاب المحفوظة.');
+    }
+  };
+
+  const toggleEditHizb = (hizbNumber: number) => {
+    setEditModal((prev) => {
+      if (!prev) return null;
+      const exists = prev.selected.includes(hizbNumber);
+      if (exists) {
+        return {
+          ...prev,
+          selected: prev.selected.filter((h) => h !== hizbNumber),
+        };
+      }
+      if (prev.selected.length >= prev.requiredCount) {
+        return prev;
+      }
+      return {
+        ...prev,
+        selected: [...prev.selected, hizbNumber],
+      };
+    });
+  };
+
+  const editValidation = useMemo(() => {
+    if (!editModal) return { valid: false, error: undefined };
+    return validateManualRevisionHizbs(
+      editModal.selected,
+      editModal.pool,
+      editModal.requiredCount,
+    );
+  }, [editModal]);
+
+  const handleSaveManualEdit = async () => {
+    if (!editModal || !editValidation.valid || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await updateManualRevisionAssignment(editModal.date, editModal.selected);
+      setEditModal(null);
+      notifyDataChanged();
+      showCompletionToast('تم حفظ تعديل المراجعة');
+    } catch (err) {
+      Alert.alert(
+        'تعذّر الحفظ',
+        err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ تعديل المراجعة.',
+      );
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
   if (loading || !todayAssignment || !cycle) {
     return (
       <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]}>
@@ -186,7 +269,7 @@ export function Moraja3aScreen() {
           </AppText>
         </View>
 
-        {/* Today's Revision ONLY (no tomorrow preview) */}
+        {/* Today's Revision ONLY (with manual Edit button) */}
         <Card style={styles.section}>
           <View style={styles.topRow}>
             <View style={{ flex: 1 }}>
@@ -205,6 +288,28 @@ export function Moraja3aScreen() {
                     : 'لا توجد أحزاب متاحة'}
               </AppText>
             </View>
+
+            {todayAssignment.sessionType === 'daily' &&
+              todayAssignment.memorizedPoolCount > 0 && (
+                <Pressable
+                  onPress={() => openEditAssignment(todayAssignment)}
+                  hitSlop={8}
+                  style={[
+                    styles.editBtn,
+                    {
+                      backgroundColor: palette.surfaceSecondary,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                  accessibilityLabel="تعديل أحزاب المراجعة"
+                >
+                  <Pencil size={14} color={palette.textPrimary} />
+                  <AppText size={12} weight="medium">
+                    تعديل
+                  </AppText>
+                </Pressable>
+              )}
+
             <ProgressRing
               size={58}
               strokeWidth={5}
@@ -356,9 +461,30 @@ export function Moraja3aScreen() {
         {/* Selected Date Detail */}
         {selectedAssignment && (
           <Card>
-            <AppText size={14} weight="semiBold" style={{ marginBottom: spacing.sm }}>
-              {formatArabicShortDate(selectedDate)}
-            </AppText>
+            <View style={styles.detailHeader}>
+              <AppText size={14} weight="semiBold">
+                {formatArabicShortDate(selectedDate)}
+              </AppText>
+              {selectedAssignment.sessionType === 'daily' &&
+                selectedAssignment.memorizedPoolCount > 0 && (
+                  <Pressable
+                    onPress={() => openEditAssignment(selectedAssignment)}
+                    hitSlop={8}
+                    style={[
+                      styles.editBtn,
+                      {
+                        backgroundColor: palette.surfaceSecondary,
+                        borderColor: palette.border,
+                      },
+                    ]}
+                  >
+                    <Pencil size={13} color={palette.textPrimary} />
+                    <AppText size={12} weight="medium">
+                      تعديل
+                    </AppText>
+                  </Pressable>
+                )}
+            </View>
 
             {selectedAssignment.sessionType === 'comprehensive' ? (
               <Pressable
@@ -440,6 +566,7 @@ export function Moraja3aScreen() {
         )}
       </ScrollView>
 
+      {/* Completion Confirmation Modal */}
       <ConfirmModal
         visible={pendingConfirm !== null}
         title="هل أنت متأكد؟"
@@ -456,6 +583,86 @@ export function Moraja3aScreen() {
         onCancel={() => !submitting && setPendingConfirm(null)}
         onConfirm={handleConfirmCompletion}
       />
+
+      {/* Manual Edit Assignment Modal */}
+      <ConfirmModal
+        visible={editModal !== null}
+        title="تعديل أحزاب المراجعة"
+        message={
+          editModal
+            ? `التاريخ: ${formatArabicShortDate(editModal.date)} · اختر ${
+                editModal.requiredCount === 1
+                  ? 'الحزب المحفوظ'
+                  : editModal.requiredCount === 2
+                    ? 'حزبين مختلفين'
+                    : `${editModal.requiredCount} أحزاب مختلفة`
+              } من الأحزاب المحفوظة بالكامل`
+            : ''
+        }
+        confirmLabel="حفظ التعديل"
+        cancelLabel="إلغاء"
+        confirmDisabled={!editValidation.valid || submitting}
+        onCancel={() => !submitting && setEditModal(null)}
+        onConfirm={handleSaveManualEdit}
+      >
+        {editModal && (
+          <View>
+            <ScrollView
+              style={styles.poolScroll}
+              contentContainerStyle={styles.poolGrid}
+              showsVerticalScrollIndicator={false}
+            >
+              {editModal.pool.map((h) => {
+                const orderIdx = editModal.selected.indexOf(h);
+                const isSelected = orderIdx !== -1;
+                return (
+                  <Pressable
+                    key={h}
+                    onPress={() => toggleEditHizb(h)}
+                    style={[
+                      styles.poolChip,
+                      {
+                        backgroundColor: isSelected
+                          ? palette.accentMuted
+                          : palette.surfaceSecondary,
+                        borderColor: isSelected ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    {isSelected && (
+                      <View style={[styles.orderBadge, { backgroundColor: palette.accent }]}>
+                        <AppText size={10} weight="bold" tone="onAccent" align="center">
+                          {orderIdx + 1}
+                        </AppText>
+                      </View>
+                    )}
+                    <AppText
+                      size={13}
+                      weight={isSelected ? 'semiBold' : 'medium'}
+                      tone={isSelected ? 'accent' : 'primary'}
+                    >
+                      حزب {h}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <AppText
+              size={12}
+              tone={editValidation.valid ? 'accent' : 'partial'}
+              style={{ marginTop: spacing.sm }}
+            >
+              {editValidation.valid
+                ? `الاختيار الحالي: ${editModal.selected.map((h) => `الحزب ${h}`).join(' ثم ')}`
+                : editValidation.error}
+            </AppText>
+            <AppText size={11} tone="tertiary" style={{ marginTop: 4 }}>
+              سيتم الحفاظ على حالة الإتمام السابقة لأي حزب يبقى ضمن التعيين، ولن تتغير التواريخ الأخرى.
+            </AppText>
+          </View>
+        )}
+      </ConfirmModal>
     </SafeAreaView>
   );
 }
@@ -470,7 +677,22 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: spacing.sm,
+  },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  detailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
   },
   hizbList: {
     marginTop: spacing.md,
@@ -512,5 +734,30 @@ const styles = StyleSheet.create({
   },
   cycleBox: {
     alignItems: 'flex-end',
+  },
+  poolScroll: {
+    maxHeight: 210,
+  },
+  poolGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  poolChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.md,
+    borderWidth: 1,
+  },
+  orderBadge: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

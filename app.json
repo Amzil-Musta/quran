@@ -36,6 +36,13 @@
       "expo-font",
       "expo-sharing",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/adaptive-icon-monochrome.png",
+          "color": "#A3C98A"
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#101114",

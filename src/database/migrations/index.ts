@@ -2,7 +2,10 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import {
   DEFAULT_COMPREHENSIVE_REVISION_DAY,
   DEFAULT_DAILY_PORTIONS_TARGET,
+  DEFAULT_FIRST_REMINDER_TIME,
+  DEFAULT_NOTIFICATIONS_ENABLED,
   DEFAULT_REVISION_HIZBS_PER_DAY,
+  DEFAULT_SECOND_REMINDER_TIME,
   DEFAULT_WEEKLY_THUMN_TARGET,
   DEFAULT_WIRD_HIZBS_PER_DAY,
   INITIAL_BASELINE_HIZBS,
@@ -12,6 +15,7 @@ import {
   PORTIONS_PER_THUMN,
 } from '../../constants/quran';
 import { SCHEMA_V1_STATEMENTS } from '../schema/v1';
+import { SETTINGS_V2_COLUMNS } from '../schema/v2';
 import { runInTransaction } from '../transaction';
 
 interface Migration {
@@ -74,6 +78,18 @@ export async function seedInitialState(db: SQLiteDatabase): Promise<void> {
   }
 }
 
+async function applySettingsV2Columns(db: SQLiteDatabase): Promise<void> {
+  const existingCols = await db.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(settings);',
+  );
+  const colNames = new Set(existingCols.map((c) => c.name));
+  for (const col of SETTINGS_V2_COLUMNS) {
+    if (!colNames.has(col.name)) {
+      await db.execAsync(col.sql);
+    }
+  }
+}
+
 const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -82,6 +98,25 @@ const MIGRATIONS: Migration[] = [
         await db.execAsync(stmt);
       }
       await seedInitialState(db);
+    },
+  },
+  {
+    version: 2,
+    up: async (db) => {
+      await applySettingsV2Columns(db);
+      // Ensure defaults are filled for any pre-existing row
+      await db.runAsync(
+        `UPDATE settings
+         SET notifications_enabled = COALESCE(notifications_enabled, ?),
+             first_reminder_time = COALESCE(first_reminder_time, ?),
+             second_reminder_time = COALESCE(second_reminder_time, ?)
+         WHERE id = 1`,
+        [
+          DEFAULT_NOTIFICATIONS_ENABLED,
+          DEFAULT_FIRST_REMINDER_TIME,
+          DEFAULT_SECOND_REMINDER_TIME,
+        ],
+      );
     },
   },
 ];

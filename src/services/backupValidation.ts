@@ -2,12 +2,17 @@ import {
   APP_IDENTIFIER,
   CURRENT_BACKUP_VERSION,
   CURRENT_SCHEMA_VERSION,
+  DEFAULT_FIRST_REMINDER_TIME,
+  DEFAULT_NOTIFICATIONS_ENABLED,
+  DEFAULT_SECOND_REMINDER_TIME,
   PORTIONS_PER_THUMN,
   THUMNS_PER_HIZB,
   TOTAL_HIZBS,
 } from '../constants/quran';
 import type { BackupPayload } from '../types/common';
 import { isValidIsoDate, isValidMonthKey } from '../utils/date';
+
+const TIME_HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -81,6 +86,35 @@ export function validateBackupJson(rawJson: string): BackupValidationResult {
   ) {
     return { valid: false, error: 'قيم الإعدادات داخل النسخة الاحتياطية غير صالحة.' };
   }
+
+  // Validate notification preferences (optional for backward compatibility with schemaVersion 1 backups)
+  const notifEnabled =
+    s.notifications_enabled === undefined
+      ? DEFAULT_NOTIFICATIONS_ENABLED
+      : s.notifications_enabled;
+  const firstReminder =
+    s.first_reminder_time === undefined
+      ? DEFAULT_FIRST_REMINDER_TIME
+      : s.first_reminder_time;
+  const secondReminder =
+    s.second_reminder_time === undefined
+      ? DEFAULT_SECOND_REMINDER_TIME
+      : s.second_reminder_time;
+
+  if (
+    !isBinaryFlag(notifEnabled) ||
+    typeof firstReminder !== 'string' ||
+    !TIME_HH_MM_RE.test(firstReminder) ||
+    typeof secondReminder !== 'string' ||
+    !TIME_HH_MM_RE.test(secondReminder)
+  ) {
+    return { valid: false, error: 'إعدادات التذكيرات داخل النسخة الاحتياطية غير صالحة.' };
+  }
+
+  // Normalize missing v2 notification fields on imported v1 backups
+  s.notifications_enabled = notifEnabled;
+  s.first_reminder_time = firstReminder;
+  s.second_reminder_time = secondReminder;
 
   // Validate arrays exist
   const {

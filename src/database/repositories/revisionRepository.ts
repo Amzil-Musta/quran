@@ -253,3 +253,82 @@ export async function setComprehensiveRevisionCompleted(
     [completed ? 1 : 0, new Date().toISOString(), sessionId, 'comprehensive'],
   );
 }
+
+/**
+ * Manually updates the assigned Hizbs for a single daily revision date.
+ * - Never touches any other date's session (historical or future).
+ * - Preserves existing completion status for any Hizb kept in the list.
+ * - Newly added Hizbs start with completed = 0.
+ * - Writes exact selection order into sort_order so future sequential
+ *   rotation continues smoothly from the last Hizb in `hizbNumbers`.
+ */
+export async function updateRevisionSessionHizbs(
+  db: SQLiteDatabase,
+  date: IsoDate,
+  hizbNumbers: number[],
+): Promise<RevisionSessionWithHizbs> {
+  const now = new Date().toISOString();
+  let sessionId = 0;
+
+  await runInTransaction(db, async () => {
+    const existing = await db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM revision_sessions WHERE date = ? AND session_type = ?',
+      [date, 'daily'],
+    );
+
+    const priorCompletion = new Map<number, 0 | 1>();
+
+    if (existing) {
+      sessionId = existing.id;
+      const oldRows = await db.getAllAsync<{ hizb_number: number; completed: 0 | 1 }>(
+        'SELECT hizb_number, completed FROM revision_hizbs WHERE revision_session_id = ?',
+        [sessionId],
+      );
+      for (const r of oldRows) {
+        priorCompletion.set(r.hizb_number, r.completed);
+      }
+      await db.runAsync(
+        'DELETE FROM revision_hizbs WHERE revision_session_id = ?',
+        [sessionId],
+      );
+    } else {
+      const res = await db.runAsync(
+        `INSERT INTO revision_sessions (date, session_type, completed, created_at, updated_at)
+         VALUES (?, 'daily', 0, ?, ?)`,
+        [date, now, now],
+      );
+      sessionId = res.lastInsertRowId;
+    }
+
+    let completedCount = 0;
+    for (let i = 0; i < hizbNumbers.length; i++) {
+      const h = hizbNumbers[i];
+      const preserved = priorCompletion.get(h) ?? 0;
+      if (preserved === 1) completedCount++;
+      await db.runAsync(
+        `INSERT INTO revision_hizbs (revision_session_id, hizb_number, sort_order, completed)
+         VALUES (?, ?, ?, ?)`,
+        [sessionId, h, i, preserved],
+      );
+    }
+
+    const allDone = hizbNumbers.length > 0 && completedCount === hizbNumbers.length;
+    await db.runAsync(
+      'UPDATE revision_sessions SET completed = ?, updated_at = ? WHERE id = ?',
+      [allDone ? 1 : 0, now, sessionId],
+    );
+  });
+
+  const session = await db.getFirstAsync<RevisionSessionRecord>(
+    'SELECT * FROM revision_sessions WHERE id = ?',
+    [sessionId],
+  );
+  if (!session) {
+    throw new Error(`Failed to reload updated revision session ${sessionId}`);
+  }
+  const hizbs = await db.getAllAsync<RevisionHizbRecord>(
+    'SELECT * FROM revision_hizbs WHERE revision_session_id = ? ORDER BY sort_order ASC, hizb_number ASC',
+    [sessionId],
+  );
+  return { session, hizbs };
+}

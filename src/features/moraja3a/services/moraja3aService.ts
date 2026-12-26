@@ -8,6 +8,7 @@ import {
   getRevisionSessionsByMonth,
   setComprehensiveRevisionCompleted,
   toggleRevisionHizbCompleted,
+  updateRevisionSessionHizbs,
 } from '../../../database/repositories/revisionRepository';
 import { getSettings } from '../../../database/repositories/settingsRepository';
 import type { IsoDate, MonthKey } from '../../../types/common';
@@ -24,6 +25,7 @@ import {
   isComprehensiveRevisionDay,
   previewNextRevisionAssignment,
   selectNextRevisionHizbs,
+  validateManualRevisionHizbs,
 } from './logic';
 
 function mapSessionToAssignment(
@@ -277,4 +279,59 @@ export async function toggleComprehensiveRevision(
     existing = await createRevisionSessionWithHizbs(db, date, 'comprehensive', []);
   }
   await setComprehensiveRevisionCompleted(db, existing.session.id, completed);
+}
+
+/**
+ * Returns the ascending list of fully memorized Hizbs eligible for revision editing.
+ */
+export async function getEligibleRevisionPool(): Promise<{
+  pool: number[];
+  hizbsPerDay: number;
+}> {
+  const db = await getDatabase();
+  const [settings, memRecords] = await Promise.all([
+    getSettings(db),
+    getAllMemorizationRecords(db),
+  ]);
+  return {
+    pool: computeFullyMemorizedHizbs(settings.baseline_memorized_hizbs, memRecords),
+    hizbsPerDay: settings.revision_hizbs_per_day,
+  };
+}
+
+/**
+ * Manually sets the daily revision Hizbs for a single specific date.
+ * - Rejects duplicates and unmemorized Hizbs.
+ * - Preserves completion status for any Hizb that was already in the assignment.
+ * - Never modifies previous or future dates' persisted sessions.
+ */
+export async function updateManualRevisionAssignment(
+  date: IsoDate,
+  hizbNumbers: number[],
+): Promise<RevisionAssignment> {
+  const db = await getDatabase();
+  const [settings, memRecords] = await Promise.all([
+    getSettings(db),
+    getAllMemorizationRecords(db),
+  ]);
+  const pool = computeFullyMemorizedHizbs(settings.baseline_memorized_hizbs, memRecords);
+  const validation = validateManualRevisionHizbs(
+    hizbNumbers,
+    pool,
+    settings.revision_hizbs_per_day,
+  );
+  if (!validation.valid) {
+    throw new Error(validation.error ?? 'تعيين المراجعة غير صالح.');
+  }
+
+  const updated = await updateRevisionSessionHizbs(db, date, hizbNumbers);
+  return mapSessionToAssignment(
+    date,
+    updated.session.session_type,
+    updated.session.id,
+    updated.session.completed === 1,
+    updated.hizbs,
+    pool.length,
+    true,
+  );
 }

@@ -18,7 +18,9 @@ try {
     'src/features/moraja3a/services/logic.ts',
     'src/features/wird/services/logic.ts',
     'src/services/backupValidation.ts',
+    'src/services/notificationLogic.ts',
     'src/database/schema/v1.ts',
+    'src/database/schema/v2.ts',
     'src/database/transaction.ts',
   ].map((p) => join(root, p));
 
@@ -53,8 +55,18 @@ try {
   const moraja = require('./features/moraja3a/services/logic.js');
   const wird = require('./features/wird/services/logic.js');
   const backup = require('./services/backupValidation.js');
+  const notifications = require('./services/notificationLogic.js');
   const { SCHEMA_V1_STATEMENTS } = require('./database/schema/v1.js');
+  const { SETTINGS_V2_COLUMNS } = require('./database/schema/v2.js');
   const { runInTransaction } = require('./database/transaction.js');
+
+  function applySchemaLatest(targetDb) {
+    for (const stmt of SCHEMA_V1_STATEMENTS) targetDb.exec(stmt);
+    const cols = new Set(targetDb.prepare('PRAGMA table_info(settings);').all().map((c) => c.name));
+    for (const col of SETTINGS_V2_COLUMNS) {
+      if (!cols.has(col.name)) targetDb.exec(col.sql);
+    }
+  }
 
   let passed = 0;
   function test(id, name, fn) {
@@ -804,12 +816,14 @@ try {
           id, baseline_memorized_hizbs, current_hizb, current_thumn, current_portion,
           weekly_thumn_target, portions_per_thumn, daily_portions_target,
           comprehensive_revision_day, revision_hizbs_per_day, wird_hizbs_per_day,
+          notifications_enabled, first_reminder_time, second_reminder_time,
           language, theme, created_at, updated_at
-        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         s.baseline_memorized_hizbs, s.current_hizb, s.current_thumn, s.current_portion,
         s.weekly_thumn_target, s.portions_per_thumn, s.daily_portions_target,
         s.comprehensive_revision_day, s.revision_hizbs_per_day, s.wird_hizbs_per_day,
+        s.notifications_enabled ?? 1, s.first_reminder_time ?? '22:00', s.second_reminder_time ?? '23:00',
         s.language, s.theme, s.created_at, s.updated_at,
       );
       for (const r of payload.memorizationRecords) {
@@ -853,15 +867,16 @@ try {
   test('PROD-1', 'End-to-end backup export → JSON validate → isolated DB restore matches originals', () => {
     const srcDb = new DatabaseSync(':memory:');
     srcDb.exec('PRAGMA foreign_keys = ON;');
-    for (const stmt of SCHEMA_V1_STATEMENTS) srcDb.exec(stmt);
+    applySchemaLatest(srcDb);
 
     srcDb.prepare(
       `INSERT INTO settings (
         id, baseline_memorized_hizbs, current_hizb, current_thumn, current_portion,
         weekly_thumn_target, portions_per_thumn, daily_portions_target,
         comprehensive_revision_day, revision_hizbs_per_day, wird_hizbs_per_day,
+        notifications_enabled, first_reminder_time, second_reminder_time,
         language, theme, created_at, updated_at
-      ) VALUES (1, 6, 7, 2, 2, 2, 3, 1, 0, 2, 2, 'ar', 'dark', ?, ?)`,
+      ) VALUES (1, 6, 7, 2, 2, 2, 3, 1, 0, 2, 2, 1, '21:30', '22:45', 'ar', 'dark', ?, ?)`,
     ).run(now, now);
     srcDb.prepare(
       `INSERT INTO memorization_records (date, hizb_number, thumn_number, portion_number, completed, is_initial, created_at, updated_at)
@@ -901,7 +916,7 @@ try {
 
     const dstDb = new DatabaseSync(':memory:');
     dstDb.exec('PRAGMA foreign_keys = ON;');
-    for (const stmt of SCHEMA_V1_STATEMENTS) dstDb.exec(stmt);
+    applySchemaLatest(dstDb);
     restorePayloadIntoDb(dstDb, validation.payload);
 
     assert.deepEqual(dstDb.prepare('SELECT * FROM settings WHERE id = 1').get(), exported.settings);
@@ -921,10 +936,13 @@ try {
 
     const tmpDb = new DatabaseSync(':memory:');
     tmpDb.exec('PRAGMA foreign_keys = ON;');
-    for (const stmt of SCHEMA_V1_STATEMENTS) tmpDb.exec(stmt);
+    applySchemaLatest(tmpDb);
     restorePayloadIntoDb(tmpDb, validation.payload);
 
     assert.equal(tmpDb.prepare('SELECT current_hizb FROM settings WHERE id = 1').get().current_hizb, 7);
+    assert.equal(tmpDb.prepare('SELECT notifications_enabled FROM settings WHERE id = 1').get().notifications_enabled, 1);
+    assert.equal(tmpDb.prepare('SELECT first_reminder_time FROM settings WHERE id = 1').get().first_reminder_time, '22:00');
+    assert.equal(tmpDb.prepare('SELECT second_reminder_time FROM settings WHERE id = 1').get().second_reminder_time, '23:00');
     assert.equal(tmpDb.prepare('SELECT COUNT(*) as c FROM memorization_records').get().c, 3);
     assert.equal(tmpDb.prepare('SELECT COUNT(*) as c FROM revision_hizbs WHERE completed = 1').get().c, 1);
     assert.equal(tmpDb.prepare('SELECT COUNT(*) as c FROM wird_hizbs').get().c, 2);
@@ -961,6 +979,149 @@ try {
   assert.deepEqual(txResults, [1, 'recovered', 3, 4]);
   passed++;
   console.log('✓ [PROD-3] runInTransaction serializes concurrent calls & recovers after error');
+
+  // ── 6.12 Moraja3a Manual Editing & Rotation Integrity ─────────────────────
+  test('REV-EDIT-1', 'validateManualRevisionHizbs rejects duplicates, unmemorized Hizbs, and handles pool size 1', () => {
+    assert.equal(moraja.validateManualRevisionHizbs([5, 6], [1, 2, 3, 4, 5, 6], 2).valid, true);
+    assert.equal(moraja.validateManualRevisionHizbs([5, 5], [1, 2, 3, 4, 5, 6], 2).valid, false);
+    assert.equal(moraja.validateManualRevisionHizbs([5, 7], [1, 2, 3, 4, 5, 6], 2).valid, false);
+    assert.equal(moraja.validateManualRevisionHizbs([5], [1, 2, 3, 4, 5, 6], 2).valid, false);
+    assert.equal(moraja.validateManualRevisionHizbs([1], [1], 2).valid, true);
+    assert.equal(moraja.validateManualRevisionHizbs([1, 2], [1], 2).valid, false);
+    assert.equal(moraja.validateManualRevisionHizbs([], [], 2).valid, false);
+  });
+
+  test('REV-EDIT-2', 'Manual edit persists across reopen, keeps history untouched, preserves completion & rotates cleanly', () => {
+    const revDbFile = join(outDir, 'rev-edit-test.db');
+    const rdb = new DatabaseSync(revDbFile);
+    rdb.exec('PRAGMA foreign_keys = ON;');
+    applySchemaLatest(rdb);
+
+    // Historical day (2026-12-25) assigned [3, 4] both completed
+    const hist = rdb.prepare(
+      `INSERT INTO revision_sessions (date, session_type, completed, created_at, updated_at) VALUES ('2026-12-25', 'daily', 1, ?, ?)`,
+    ).run(now, now);
+    rdb.prepare(
+      `INSERT INTO revision_hizbs (revision_session_id, hizb_number, sort_order, completed) VALUES (?, 3, 0, 1), (?, 4, 1, 1)`,
+    ).run(hist.lastInsertRowid, hist.lastInsertRowid);
+
+    // Today (2026-12-26) initially assigned [1, 2] with Hizb 1 completed
+    const tod = rdb.prepare(
+      `INSERT INTO revision_sessions (date, session_type, completed, created_at, updated_at) VALUES ('2026-12-26', 'daily', 0, ?, ?)`,
+    ).run(now, now);
+    rdb.prepare(
+      `INSERT INTO revision_hizbs (revision_session_id, hizb_number, sort_order, completed) VALUES (?, 1, 0, 1), (?, 2, 1, 0)`,
+    ).run(tod.lastInsertRowid, tod.lastInsertRowid);
+
+    // Simulate updateRevisionSessionHizbs: edit today to [1, 6] → preserves Hizb 1 completed=1, Hizb 6 completed=0
+    const editDay = (targetDb, date, newHizbs) => {
+      const s = targetDb.prepare('SELECT id FROM revision_sessions WHERE date = ? AND session_type = ?').get(date, 'daily');
+      const old = targetDb.prepare('SELECT hizb_number, completed FROM revision_hizbs WHERE revision_session_id = ?').all(s.id);
+      const map = new Map(old.map((o) => [o.hizb_number, o.completed]));
+      targetDb.prepare('DELETE FROM revision_hizbs WHERE revision_session_id = ?').run(s.id);
+      let done = 0;
+      newHizbs.forEach((h, i) => {
+        const c = map.get(h) ?? 0;
+        if (c === 1) done++;
+        targetDb.prepare('INSERT INTO revision_hizbs (revision_session_id, hizb_number, sort_order, completed) VALUES (?, ?, ?, ?)').run(s.id, h, i, c);
+      });
+      targetDb.prepare('UPDATE revision_sessions SET completed = ? WHERE id = ?').run(done === newHizbs.length ? 1 : 0, s.id);
+    };
+
+    editDay(rdb, '2026-12-26', [1, 6]);
+    rdb.close();
+
+    // Reopen DB (simulates app restart)
+    const rdb2 = new DatabaseSync(revDbFile);
+    const todRows = rdb2.prepare(
+      `SELECT rh.hizb_number, rh.sort_order, rh.completed FROM revision_hizbs rh INNER JOIN revision_sessions rs ON rs.id = rh.revision_session_id WHERE rs.date = '2026-12-26' ORDER BY rh.sort_order ASC`,
+    ).all();
+    assert.deepEqual(
+      todRows.map((r) => [r.hizb_number, r.sort_order, r.completed]),
+      [
+        [1, 0, 1], // preserved!
+        [6, 1, 0], // newly added incomplete!
+      ],
+    );
+
+    // Historical day 2026-12-25 untouched
+    const histRows = rdb2.prepare(
+      `SELECT rh.hizb_number, rh.completed FROM revision_hizbs rh INNER JOIN revision_sessions rs ON rs.id = rh.revision_session_id WHERE rs.date = '2026-12-25' ORDER BY rh.sort_order ASC`,
+    ).all();
+    assert.deepEqual(histRows.map((r) => [r.hizb_number, r.completed]), [[3, 1], [4, 1]]);
+
+    // Edit today to [5, 6] → next daily session rotates cleanly from lastHizb=6 to [1, 2]
+    editDay(rdb2, '2026-12-26', [5, 6]);
+    const lastBeforeMon = rdb2.prepare(
+      `SELECT rh.hizb_number FROM revision_sessions rs INNER JOIN revision_hizbs rh ON rh.revision_session_id = rs.id WHERE rs.session_type = 'daily' AND rs.date < '2026-12-28' ORDER BY rs.date DESC, rh.sort_order DESC LIMIT 1`,
+    ).get().hizb_number;
+    assert.equal(lastBeforeMon, 6);
+    assert.deepEqual(moraja.selectNextRevisionHizbs([1, 2, 3, 4, 5, 6], lastBeforeMon, 2), [1, 2]);
+    rdb2.close();
+  });
+
+  // ── 6.13 Simple Recurring Daily Notification Tests ────────────────────────
+  test('NOTIF-1', 'Schedules exactly one recurring notification per weekday (7 total) at 22:00 default', () => {
+    const planned = notifications.planDailyRecurringReminders({
+      enabled: true,
+      reminderTime: '22:00',
+    });
+    assert.equal(planned.length, 7);
+    const ids = new Set(planned.map((n) => n.id));
+    assert.equal(ids.size, 7); // zero duplicates
+    assert.deepEqual(
+      planned.map((n) => n.expoWeekday),
+      [1, 2, 3, 4, 5, 6, 7],
+    );
+    assert.deepEqual(
+      planned.map((n) => n.jsWeekday),
+      [0, 1, 2, 3, 4, 5, 6],
+    );
+    for (const note of planned) {
+      assert.equal(note.hour, 22);
+      assert.equal(note.minute, 0);
+      assert.equal(note.title, 'MyQPT — لا تنسَ وردك اليومي');
+      assert.ok(note.body.includes('لا تنسَ وردك اليومي من القرآن الكريم 🌿'));
+      assert.ok(note.body.startsWith(note.dua));
+    }
+  });
+
+  test('NOTIF-2', 'Rotates 7 distinct weekday duas while keeping the reminder sentence consistent', () => {
+    const duas = [0, 1, 2, 3, 4, 5, 6].map((d) => notifications.getDuaForJsWeekday(d));
+    assert.equal(new Set(duas).size, 7);
+    assert.equal(notifications.getDuaForJsWeekday(7), duas[0]); // wraps Sunday
+    const sunBody = notifications.buildDailyReminderBody(0);
+    assert.ok(sunBody.includes('اللهم أعنّي على حفظ كتابك'));
+    assert.ok(sunBody.endsWith('لا تنسَ وردك اليومي من القرآن الكريم 🌿'));
+  });
+
+  test('NOTIF-3', 'Custom reminder time updates all 7 weekday triggers accurately', () => {
+    const planned = notifications.planDailyRecurringReminders({
+      enabled: true,
+      reminderTime: '21:15',
+    });
+    assert.equal(planned.length, 7);
+    assert.ok(planned.every((n) => n.hour === 21 && n.minute === 15));
+  });
+
+  test('NOTIF-4', 'Disabled toggle or invalid time schedules zero notifications', () => {
+    assert.deepEqual(
+      notifications.planDailyRecurringReminders({ enabled: false, reminderTime: '22:00' }),
+      [],
+    );
+    assert.deepEqual(
+      notifications.planDailyRecurringReminders({ enabled: true, reminderTime: '25:99' }),
+      [],
+    );
+  });
+
+  test('NOTIF-5', 'Cancels both current and legacy task-based notification IDs without touching unrelated ones', () => {
+    assert.equal(notifications.isMyQPTNotificationId('myqpt-daily-weekday-1'), true);
+    assert.equal(notifications.isMyQPTNotificationId('myqpt-daily-weekday-7'), true);
+    assert.equal(notifications.isMyQPTNotificationId('myqpt-reminder-1-2026-12-26'), true);
+    assert.equal(notifications.isMyQPTNotificationId('myqpt-reminder-2-2026-12-26'), true);
+    assert.equal(notifications.isMyQPTNotificationId('other-app-notification'), false);
+  });
 
   console.log(`\nAll ${passed} tests passed!`);
 } finally {

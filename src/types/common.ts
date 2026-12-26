@@ -17,6 +17,9 @@ export interface SettingsRecord {
   comprehensive_revision_day: number; // 0 = Sunday .. 6 = Saturday
   revision_hizbs_per_day: number;
   wird_hizbs_per_day: number;
+  notifications_enabled: 0 | 1;
+  first_reminder_time: string; // HH:MM (24-hour local time)
+  second_reminder_time: string; // HH:MM (24-hour local time)
   language: string;
   theme: ThemeMode;
   created_at: string;

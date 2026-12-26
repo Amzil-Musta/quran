@@ -66,6 +66,9 @@ export interface ScheduleSettingsUpdate {
   comprehensive_revision_day?: number;
   revision_hizbs_per_day?: number;
   wird_hizbs_per_day?: number;
+  notifications_enabled?: 0 | 1;
+  first_reminder_time?: string;
+  second_reminder_time?: string;
   theme?: ThemeMode;
 }
 
@@ -95,6 +98,18 @@ export async function updatePreferences(
   if (updates.wird_hizbs_per_day !== undefined) {
     fields.push('wird_hizbs_per_day = ?');
     params.push(updates.wird_hizbs_per_day);
+  }
+  if (updates.notifications_enabled !== undefined) {
+    fields.push('notifications_enabled = ?');
+    params.push(updates.notifications_enabled);
+  }
+  if (updates.first_reminder_time !== undefined) {
+    fields.push('first_reminder_time = ?');
+    params.push(updates.first_reminder_time);
+  }
+  if (updates.second_reminder_time !== undefined) {
+    fields.push('second_reminder_time = ?');
+    params.push(updates.second_reminder_time);
   }
   if (updates.theme !== undefined) {
     fields.push('theme = ?');

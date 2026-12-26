@@ -13,8 +13,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   Check,
   Download,
+  Minus,
+  Plus,
   Trash2,
   Upload,
 } from 'lucide-react-native';
@@ -37,6 +40,16 @@ import {
   pickAndValidateBackup,
   resetAllApplicationData,
 } from '../../../services/backupService';
+import {
+  formatReminderTime,
+  parseReminderTime,
+} from '../../../services/notificationLogic';
+import {
+  getNotificationPermissionState,
+  requestNotificationPermission,
+  syncDailyReminderSchedule,
+  type NotificationPermissionState,
+} from '../../../services/notificationService';
 import type { BackupPayload, PortionNumber, SettingsRecord } from '../../../types/common';
 import { calculateMushafPage } from '../../../utils/mushaf';
 import {
@@ -51,6 +64,7 @@ export function SettingsScreen() {
 
   const [settings, setSettings] = useState<SettingsRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [permState, setPermState] = useState<NotificationPermissionState>('undetermined');
 
   // Position draft
   const [posHizb, setPosHizb] = useState(7);
@@ -70,8 +84,12 @@ export function SettingsScreen() {
   const load = useCallback(async () => {
     try {
       const db = await getDatabase();
-      const s = await getSettings(db);
+      const [s, perm] = await Promise.all([
+        getSettings(db),
+        getNotificationPermissionState(),
+      ]);
       setSettings(s);
+      setPermState(perm);
       setPosHizb(s.current_hizb);
       setPosThumn(s.current_thumn);
       setPosPortion(s.current_portion);
@@ -135,6 +153,36 @@ export function SettingsScreen() {
     }
   };
 
+  const handleToggleNotifications = async (enabled: boolean) => {
+    if (!enabled) {
+      await handlePrefChange({ notifications_enabled: 0 });
+      await syncDailyReminderSchedule();
+      return;
+    }
+    const perm = await requestNotificationPermission();
+    setPermState(perm);
+    if (perm !== 'granted') {
+      await handlePrefChange({ notifications_enabled: 0 });
+      await syncDailyReminderSchedule();
+      Alert.alert(
+        'إذن الإشعارات مرفوض',
+        'لم يتم منح إذن الإشعارات. يمكنك تفعيل الإشعارات لتطبيق MyQPT من إعدادات النظام على جهازك.',
+      );
+      return;
+    }
+    await handlePrefChange({ notifications_enabled: 1 });
+    await syncDailyReminderSchedule();
+  };
+
+  const handleStepReminderTime = async (deltaMinutes: number) => {
+    if (!settings) return;
+    const { hour, minute } = parseReminderTime(settings.first_reminder_time);
+    const total = ((hour * 60 + minute + deltaMinutes) % 1440 + 1440) % 1440;
+    const nextTime = formatReminderTime(Math.floor(total / 60), total % 60);
+    await handlePrefChange({ first_reminder_time: nextTime });
+    await syncDailyReminderSchedule();
+  };
+
   const handleExport = async () => {
     try {
       setBusy(true);
@@ -168,6 +216,7 @@ export function SettingsScreen() {
       await importDatabaseFromJson(pendingImport);
       setPendingImport(null);
       notifyDataChanged();
+      await syncDailyReminderSchedule();
       Alert.alert('تم الاستعادة', 'تم استيراد النسخة الاحتياطية بنجاح.');
     } catch {
       Alert.alert('فشل الاستيراد', 'لم يتم تعديل بياناتك الحالية.');
@@ -182,6 +231,7 @@ export function SettingsScreen() {
       await resetAllApplicationData();
       setResetVisible(false);
       notifyDataChanged();
+      await syncDailyReminderSchedule();
       Alert.alert('تمت إعادة التعيين', 'تمت استعادة الحالة الافتراضية للتطبيق.');
     } catch {
       Alert.alert('خطأ', 'تعذّرت إعادة تعيين البيانات.');
@@ -219,6 +269,45 @@ export function SettingsScreen() {
             الإعدادات
           </AppText>
         </View>
+
+        {/* Notifications (single daily recurring reminder) */}
+        <AppText size={14} weight="semiBold" tone="secondary" style={styles.groupTitle}>
+          التذكير اليومي
+        </AppText>
+        <Card style={styles.card}>
+          <View style={styles.switchRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 }}>
+              <Bell size={18} color={palette.accent} />
+              <View style={{ flex: 1 }}>
+                <AppText size={14} weight="medium">
+                  تفعيل التذكير اليومي
+                </AppText>
+                <AppText size={11} tone={permState === 'denied' ? 'danger' : 'tertiary'}>
+                  {permState === 'granted'
+                    ? 'إشعار واحد يومياً مع دعاء متجدد حسب اليوم (بدون إنترنت)'
+                    : permState === 'denied'
+                      ? 'إذن الإشعارات مرفوض من إعدادات النظام'
+                      : 'سيُطلب إذن الإشعارات عند التفعيل'}
+                </AppText>
+              </View>
+            </View>
+            <Switch
+              value={settings.notifications_enabled === 1 && permState === 'granted'}
+              onValueChange={handleToggleNotifications}
+              trackColor={{ false: palette.surfaceElevated, true: palette.accent }}
+              thumbColor={palette.textPrimary}
+            />
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+          <TimeStepperRow
+            label="وقت التذكير اليومي"
+            value={settings.first_reminder_time}
+            disabled={settings.notifications_enabled !== 1}
+            onStep={handleStepReminderTime}
+          />
+        </Card>
 
         {/* Current Memorization Position */}
         <AppText size={14} weight="semiBold" tone="secondary" style={styles.groupTitle}>
@@ -516,6 +605,50 @@ export function SettingsScreen() {
   );
 }
 
+function TimeStepperRow({
+  label,
+  value,
+  disabled,
+  onStep,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onStep: (deltaMinutes: number) => void;
+}) {
+  const { palette } = useAppContext();
+  return (
+    <View style={[styles.timeRow, { opacity: disabled ? 0.45 : 1 }]}>
+      <AppText size={14} weight="medium" style={{ flex: 1, paddingEnd: spacing.md }}>
+        {label}
+      </AppText>
+      <View style={styles.timeControls}>
+        <Pressable
+          disabled={disabled}
+          onPress={() => onStep(-15)}
+          hitSlop={6}
+          style={[styles.stepBtn, { backgroundColor: palette.surfaceSecondary }]}
+        >
+          <Minus size={15} color={palette.textPrimary} />
+        </Pressable>
+        <View style={styles.timeValBox}>
+          <AppText size={15} weight="semiBold" align="center">
+            {value}
+          </AppText>
+        </View>
+        <Pressable
+          disabled={disabled}
+          onPress={() => onStep(15)}
+          hitSlop={6}
+          style={[styles.stepBtn, { backgroundColor: palette.surfaceSecondary }]}
+        >
+          <Plus size={15} color={palette.textPrimary} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -540,6 +673,32 @@ const styles = StyleSheet.create({
   },
   card: {
     marginBottom: spacing.lg,
+  },
+  divider: {
+    height: 1,
+    marginVertical: spacing.sm,
+  },
+  timeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.sm,
+  },
+  timeControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  stepBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeValBox: {
+    minWidth: 58,
+    alignItems: 'center',
   },
   primaryBtn: {
     marginTop: spacing.md,
